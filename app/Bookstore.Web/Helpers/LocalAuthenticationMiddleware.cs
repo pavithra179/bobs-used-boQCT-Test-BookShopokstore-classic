@@ -1,52 +1,61 @@
-﻿using System;
-using Microsoft.Owin;
+using System;
 using System.Security.Claims;
 using System.Threading.Tasks;
 using System.Web;
 using Bookstore.Domain.Customers;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Owin;
+using HttpContext = System.Web.HttpContext;
+
 
 namespace Bookstore.Web.Helpers
 {
-    public class LocalAuthenticationMiddleware : OwinMiddleware
+    public class LocalAuthenticationMiddleware
     {
         private const string UserId = "FB6135C7-1464-4A72-B74E-4B63D343DD09";
 
+        private readonly RequestDelegate _next;
         private readonly ICustomerService _customerService;
 
-        public LocalAuthenticationMiddleware(OwinMiddleware next, ICustomerService customerService) : base(next)
+        public LocalAuthenticationMiddleware(RequestDelegate next, ICustomerService customerService)
         {
+            _next = next;
             _customerService = customerService;
         }
 
-        public override async Task Invoke(IOwinContext context)
+        public async Task InvokeAsync(Microsoft.AspNetCore.Http.HttpContext httpContext)
         {
-            if (context.Request.Path.Value.StartsWith("/Authentication/Login"))
+            if (httpContext.Request.Path.StartsWithSegments("/Authentication/Login"))
             {
-                CreateClaimsPrincipal(context);
+                CreateClaimsPrincipal(httpContext);
 
                 await SaveCustomerDetailsAsync();
 
-                var userCookie = new HttpCookie("LocalAuthentication") { Expires = DateTime.Now.AddDays(1) };
+                var cookieOptions = new CookieOptions
+                {
+                    Expires = DateTime.Now.AddDays(1)
+                };
+                httpContext.Response.Cookies.Append("LocalAuthentication", "true", cookieOptions);
 
-                HttpContext.Current.Response.Cookies.Add(userCookie);
-
-                context.Response.Redirect("/");
+                httpContext.Response.Redirect("/");
+                return;
             }
             else if (HttpContext.Current.Request.Cookies["LocalAuthentication"] != null)
             {
-                CreateClaimsPrincipal(context);
+                CreateClaimsPrincipal(httpContext);
 
                 await SaveCustomerDetailsAsync();
 
-                await Next.Invoke(context);
+                await _next(httpContext);
             }
             else
             {
-                await Next.Invoke(context);
+                await _next(httpContext);
             }
         }
 
-        private void CreateClaimsPrincipal(IOwinContext context)
+        private void CreateClaimsPrincipal(Microsoft.AspNetCore.Http.HttpContext httpContext)
         {
             var identity = new ClaimsIdentity("Application");
 
@@ -56,7 +65,7 @@ namespace Bookstore.Web.Helpers
             identity.AddClaim(new Claim("family_name", "User"));
             identity.AddClaim(new Claim(ClaimTypes.Role, "Administrators"));
 
-            context.Request.User = new ClaimsPrincipal(identity);
+            httpContext.User = new ClaimsPrincipal(identity);
         }
 
         private async Task SaveCustomerDetailsAsync()
@@ -70,6 +79,15 @@ namespace Bookstore.Web.Helpers
                 identity.FindFirst("family_name").Value);
 
             await _customerService.CreateOrUpdateCustomerAsync(dto);
+        }
+    }
+
+    // Extension method to register the middleware
+    public static class LocalAuthenticationMiddlewareExtensions
+    {
+        public static IApplicationBuilder UseLocalAuthentication(this IApplicationBuilder builder)
+        {
+            return builder.UseMiddleware<LocalAuthenticationMiddleware>();
         }
     }
 }
